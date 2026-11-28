@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from data-lab!")
+"""Código Python do data-lab."""

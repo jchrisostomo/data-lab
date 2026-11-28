@@ -13,6 +13,7 @@ Clone em qualquer pasta, rode `make build` e você terá S3, SQS, DynamoDB e out
 - **AWS local em Docker**, com os dados guardados em disco. Parar e subir de novo não apaga nada.
 - **Comandos curtos** para o dia a dia: `make up`, `make down`, `make status`.
 - **Dois testes prontos**: um confere o S3 e outro confere se os dados sobrevivem a uma reinicialização.
+- **Painel web do Floci** em `http://localhost:4500`, criado pelo próprio Floci para você ver os recursos no navegador.
 - **AWS CLI isolada**: o repositório traz a própria configuração e não mexe no seu `~/.aws/config`.
 - **Sem caminho fixo**: funciona em qualquer pasta.
 
@@ -34,7 +35,7 @@ Clone em qualquer pasta, rode `make build` e você terá S3, SQS, DynamoDB e out
 **1. Clone o repositório**
 
 ```bash
-git clone git@github.com:jchrisostomo/data-lab.git
+git clone https://github.com/jchrisostomo/data-lab.git
 cd data-lab
 ```
 
@@ -82,7 +83,7 @@ Rode `make help` para ver a lista completa.
 | `make down` | Para o Floci e mantém os dados |
 | `make restart` | Reinicia o Floci |
 | `make logs` | Acompanha os logs |
-| `make status` | Mostra o estado do container e do endpoint |
+| `make status` | Mostra o container e quantos serviços o Floci declara no ar |
 | `make doctor` | Diagnóstico do ambiente |
 | `make env` | Imprime as variáveis de ambiente, para usar com `eval` |
 | `make test` | Cria um bucket, envia um arquivo, baixa e compara |
@@ -113,6 +114,7 @@ data-lab/
 | Persistência | O Floci roda em modo `persistent` e grava no volume Docker `floci-data`. O `make down` mantém o volume. |
 | AWS CLI | O Makefile aponta `AWS_CONFIG_FILE` para `aws/config`, que força o S3 em path-style, o que o Floci espera. |
 | Caminhos | O caminho do `aws/config` é calculado a cada execução. O repositório pode ficar em qualquer pasta e até ser movido depois. |
+| Painel web | O Floci cria o console sozinho, fora do compose. Por isso o `make down` não o remove, e ele volta a ser usado quando o Floci sobe de novo. |
 | Credenciais | O `.env` usa credenciais de mentira (`test`). O Floci não valida nada. Nunca coloque credenciais reais ali. |
 
 ## Problemas comuns

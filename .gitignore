@@ -1,4 +1,16 @@
+# Ambiente local
 .env
 .venv/
 __pycache__/
 *.pyc
+
+# Terraform: o estado e os plugins ficam fora do Git.
+# O .terraform.lock.hcl FICA no Git, porque fixa a versão do provider.
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# dbt
+target/
+dbt_packages/
+logs/

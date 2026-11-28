@@ -10,7 +10,9 @@
 # =============================================================================
 
 
-# ---- Configuração -----------------------------------------------------------
+# =============================================================================
+#  CONFIGURAÇÃO
+# =============================================================================
 
 # Por padrão o make usa o sh. Preferi o bash porque uso `seq`, `$$(...)` e
 # outras coisas que o bash trata melhor.
@@ -41,10 +43,12 @@ export AWS_CONFIG_FILE := $(CURDIR)/aws/config
 # Alvos que são ações, e não arquivos. Sem isso, se existisse um arquivo
 # chamado "test" ou "up" na pasta, o make acharia que já está tudo pronto
 # e não rodaria nada.
-.PHONY: help build check-docker sync up down restart logs status doctor env test test-persist clean
+.PHONY: help build check-docker sync up down restart logs status doctor env shell test test-persist clean
 
 
-# ---- Ajuda ------------------------------------------------------------------
+# =============================================================================
+#  AJUDA
+# =============================================================================
 
 # Este alvo lê o próprio Makefile e lista todo alvo que tem "## descrição".
 # Por isso a documentação fica do lado do comando: ao criar um alvo novo,
@@ -64,7 +68,9 @@ help: ## Lista os comandos
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  make %-14s %s\n",$$1,$$2}'
 
 
-# ---- Primeira vez: preparar o ambiente --------------------------------------
+# =============================================================================
+#  PRIMEIRA VEZ: PREPARAR O AMBIENTE
+# =============================================================================
 
 # O build só junta os passos: as dependências rodam na ordem em que aparecem
 # (check-docker, depois .env, depois sync) e só então vem o corpo.
@@ -95,7 +101,9 @@ sync: ## Instala as dependências Python (uv)
 	uv sync
 
 
-# ---- Dia a dia: ligar, desligar, observar -----------------------------------
+# =============================================================================
+#  DIA A DIA: LIGAR, DESLIGAR, OBSERVAR
+# =============================================================================
 
 # Sobe o container e espera o Floci responder de verdade (subir o container
 # não significa que o serviço já está pronto).
@@ -123,14 +131,20 @@ restart: down up ## Reinicia
 logs: ## Acompanha os logs
 	$(COMPOSE) logs -f floci
 
-# `a && b || c`: se `a && b` funcionar, não roda o c; se algo falhar, roda o c.
-status: ## Estado do container e do endpoint
-	@$(COMPOSE) ps
-	@curl -fsS $(HEALTH_URL) && echo || echo "Floci não responde"
+# Mostra o container e quantos serviços o Floci declara no ar.
+#   --format 'table ...' -> o Docker aceita um template: só nome e status
+#   grep -o '"running"'  -> imprime cada ocorrência da palavra, uma por linha
+#   wc -l                -> conta as linhas, ou seja, os serviços
+#   xargs echo "..."     -> cola o número no fim do texto
+status: ## Mostra o estado do Floci
+	@$(COMPOSE) ps --format 'table {{.Name}}\t{{.Status}}'
+	@curl -sf $(HEALTH_URL) | grep -o '"running"' | wc -l | xargs echo "Serviços no ar:"
 
-# Usa o floci CLI se ele estiver instalado; se não, cai no status.
+# Usa o floci CLI se ele estiver instalado. Se não, cai no status.
+# O if/else existe para o "senão" valer só quando o CLI NÃO está instalado.
+# Com `a && b || c`, uma falha do próprio floci doctor também cairia no c.
 doctor: ## Diagnóstico (usa o floci CLI se estiver instalado)
-	@command -v floci >/dev/null && floci doctor || { echo "floci CLI ausente; usando checagens básicas"; $(MAKE) status; }
+	@if command -v floci >/dev/null; then floci doctor; else echo "floci CLI ausente, usando checagens básicas"; $(MAKE) --no-print-directory status; fi
 
 # Imprime comandos "export" para configurar o terminal. Primeiro, o que vem
 # do .env.example, passando por três filtros do sed:
@@ -146,8 +160,26 @@ env: ## Imprime as variáveis de ambiente (use: eval $$(make -s env))
 	@sed -e '/^#/d' -e '/^$$/d' -e 's/^/export /' .env.example
 	@printf 'export AWS_CONFIG_FILE=%q\n' '$(CURDIR)/aws/config'
 
+# Alternativa ao `eval`: abre um terminal novo, já configurado para a AWS local.
+# Para sair, digite `exit`. O terminal onde você rodou o make não muda.
+#   $(LOAD_ENV)                      -> carrega o .env (endpoint e credenciais)
+#   unset MAKELEVEL MAKEFLAGS MFLAGS -> o make passa essas variáveis adiante,
+#                                       e sem o unset, um `make` rodado dentro
+#                                       do terminal novo imprimiria "Entering
+#                                       directory" como se fosse um sub-make.
+#   || true                          -> se o último comando antes do `exit`
+#                                       tiver falhado, o make não reclama.
+# O AWS_CONFIG_FILE já chega aqui porque o `export` lá de cima o entrega.
+shell: ## Abre um terminal com a AWS local já configurada (saia com exit)
+	@$(LOAD_ENV); \
+	echo "Terminal com a AWS local configurada. Digite exit para sair."; \
+	unset MAKELEVEL MAKEFLAGS MFLAGS; \
+	$(SHELL) || true
 
-# ---- Testes -----------------------------------------------------------------
+
+# =============================================================================
+#  TESTES
+# =============================================================================
 
 # Teste de fumaça: cria um bucket, sobe um arquivo, baixa de volta e compara.
 #
@@ -191,7 +223,9 @@ test-persist: ## Teste de persistência: grava, reinicia e confere se os dados c
 	exit $$R
 
 
-# ---- Limpeza ----------------------------------------------------------------
+# =============================================================================
+#  LIMPEZA
+# =============================================================================
 
 # Cuidado: o -v apaga também o volume, ou seja, TODOS os dados do Floci.
 clean: ## Remove container e volume de dados

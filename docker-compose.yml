@@ -1,3 +1,7 @@
+# Fixa o nome do projeto. Sem isso o Compose usaria o nome da pasta, e o
+# grupo e o volume de dados mudariam se o repo fosse clonado em outro lugar.
+name: data-lab
+
 services:
   floci:
     image: floci/floci:latest
