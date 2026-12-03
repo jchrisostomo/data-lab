@@ -40,14 +40,69 @@ LOAD_ENV := set -a; . ./.env; set +a
 # O `export` entrega a variável a todos os comandos das receitas.
 export AWS_CONFIG_FILE := $(CURDIR)/aws/config
 
+# O uv tenta "linkar" os arquivos do cache em vez de copiar, mas isso falha
+# quando o repo e o cache ficam em sistemas de arquivos diferentes (é o caso
+# do WSL em /mnt/c). Pedir a cópia direto evita o aviso a cada `uv sync`.
+export UV_LINK_MODE := copy
+
+# Saída bonita (cores, ✓, ✗). As funções ficam em scripts/ui.sh e são usadas
+# pelo build e pelo doctor, para os dois terem a mesma cara.
+# Cada linha de receita roda num shell novo, então cada uma precisa carregar
+# o arquivo antes. Por isso o UI termina em `;`: ele vem colado antes do
+# comando, assim:  $(UI) ui_ok "texto"  vira  . scripts/ui.sh; ui_ok "texto"
+UI := . scripts/ui.sh;
+
+# Guarda a hora em que o make começou (em segundos), para o build mostrar
+# quanto tempo levou. O := calcula uma vez só, na hora em que o arquivo é lido.
+START := $(shell date +%s)
+
 # Alvos que são ações, e não arquivos. Sem isso, se existisse um arquivo
 # chamado "test" ou "up" na pasta, o make acharia que já está tudo pronto
 # e não rodaria nada.
-.PHONY: help build check-docker sync up down restart logs status doctor env shell test test-persist clean
+.PHONY: build doctor help check-tools check-docker env-file sync up down restart logs status env shell test test-persist clean
 
 
 # =============================================================================
-#  AJUDA
+#  COMANDOS PRINCIPAIS
+#
+#  Depois de clonar o repositório:  make build
+#  Depois do build, para conferir:  make doctor
+# =============================================================================
+
+# O build prepara e sobe TUDO o que o projeto precisa, em três etapas que
+# aparecem na tela com o mesmo nome das seções do `make doctor`:
+#   Ferramentas -> confere o que precisa estar instalado
+#   Projeto     -> cria o .env e monta o ambiente Python
+#   Floci       -> baixa a imagem e sobe o container
+# Cada etapa chama o próprio alvo com `$(MAKE)`. O `--no-print-directory` tira
+# do make recursivo o aviso "Entering directory", que só atrapalha a leitura.
+# Se uma etapa falhar, o build para ali.
+# Quando ele termina, o `make doctor` confere se está tudo certo.
+build: ## Primeira vez: prepara tudo e sobe o Floci
+	@$(UI) ui_title "Build do data-lab"
+	@$(UI) ui_section "Ferramentas"
+	@$(MAKE) --no-print-directory check-tools
+	@$(UI) ui_section "Projeto"
+	@$(MAKE) --no-print-directory env-file sync
+	@$(UI) ui_section "Floci"
+	@$(UI) ui_run "Imagem do Floci baixada" $(COMPOSE) pull
+	@$(MAKE) --no-print-directory up
+	@$(UI) ui_done "Pronto em $$(( $$(date +%s) - $(START) ))s" \
+	  "make doctor   confere se está tudo certo" \
+	  "make shell    abre um terminal com a AWS local configurada"
+
+# Confere se o ambiente está 100% depois do `make build`. A lógica fica em
+# scripts/doctor.sh, que é um arquivo à parte porque são muitas verificações.
+# O make entrega ao script os valores que ele precisa (as variáveis do make
+# não chegam ao shell sozinhas, só as que levam `export`).
+doctor: ## Confere se o ambiente está 100% (rode depois do build)
+	@COMPOSE='$(COMPOSE)' HEALTH_URL='$(HEALTH_URL)' MAKE_CMD='$(MAKE)' bash scripts/doctor.sh
+
+
+# =============================================================================
+#  OUTROS COMANDOS
+#
+#  Daqui para baixo ficam os comandos de apoio ao build e os do dia a dia.
 # =============================================================================
 
 # Este alvo lê o próprio Makefile e lista todo alvo que tem "## descrição".
@@ -69,36 +124,42 @@ help: ## Lista os comandos
 
 
 # =============================================================================
-#  PRIMEIRA VEZ: PREPARAR O AMBIENTE
+#  PREPARAÇÃO DO AMBIENTE (apoio ao build)
 # =============================================================================
 
-# O build só junta os passos: as dependências rodam na ordem em que aparecem
-# (check-docker, depois .env, depois sync) e só então vem o corpo.
-# Se uma delas falhar, o resto nem começa.
-build: check-docker .env sync ## Primeira vez: prepara tudo e sobe o Floci
-	$(COMPOSE) pull
-	$(MAKE) up
-	@echo ""
-	@echo 'Pronto. Para usar a AWS local neste terminal:  eval "$$(make -s env)"'
+# Alvo interno: confere tudo o que precisa estar instalado ANTES de começar,
+# para o build não falhar no meio do caminho. O check-docker roda primeiro
+# (é dependência) e cuida do Docker. O resto é conferido aqui.
+check-tools: check-docker
+	@$(UI) ui_ok "Docker (daemon respondendo)"
+	@$(UI) ui_need uv "uv" "instale: https://docs.astral.sh/uv/"
+	@$(UI) ui_need aws "AWS CLI" "instale: https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html"
+	@$(UI) ui_need curl "curl" "instale com: sudo apt install curl"
 
 # Alvo interno (sem ##, então não aparece no help): serve de dependência.
 # Padrão: `comando || { mensagem; exit 1; }` = se o comando falhar, explica
-# o problema e para tudo com erro.
+# o problema e para tudo com erro. Os `$(UI)` carregam as funções de saída
+# para mostrar a mensagem com ✗ e a dica.
 #   command -v docker  -> o programa existe?
 #   docker info        -> o daemon responde? (2>&1 junta erro e saída)
 check-docker:
-	@command -v docker >/dev/null || { echo "Docker não encontrado. Instale o Docker (no WSL: ative a integração do Docker Desktop)."; exit 1; }
-	@docker info >/dev/null 2>&1 || { echo "Daemon do Docker inacessível. Inicie o Docker e tente de novo."; exit 1; }
+	@command -v docker >/dev/null || { $(UI) ui_fail "Docker não encontrado"; ui_hint "instale o Docker (no WSL, ative a integração do Docker Desktop)"; exit 1; }
+	@docker info >/dev/null 2>&1 || { $(UI) ui_fail "Daemon do Docker inacessível"; ui_hint "inicie o Docker Desktop e tente de novo"; exit 1; }
 
 # Aqui o alvo é um arquivo de verdade: o make só roda a receita se o .env
 # NÃO existir. Por isso o `make build` nunca sobrescreve um .env editado.
 # O .env é só uma cópia do exemplo, sem caminho nenhum dentro.
 .env:
-	cp .env.example .env
+	@cp .env.example .env
+
+# Alvo interno: existe só para o build mostrar uma linha ✓ para o .env, tenha
+# ele sido criado agora ou já existisse. Depende do .env, que cria se faltar.
+env-file: .env
+	@$(UI) ui_ok ".env pronto (credenciais de mentira para o Floci)"
 
 sync: ## Instala as dependências Python (uv)
-	@command -v uv >/dev/null || { echo "uv não encontrado: https://docs.astral.sh/uv/"; exit 1; }
-	uv sync
+	@command -v uv >/dev/null || { $(UI) ui_fail "uv não encontrado"; ui_hint "instale: https://docs.astral.sh/uv/"; exit 1; }
+	@$(UI) ui_run "Ambiente Python montado (uv sync)" uv sync
 
 
 # =============================================================================
@@ -107,20 +168,15 @@ sync: ## Instala as dependências Python (uv)
 
 # Sobe o container e espera o Floci responder de verdade (subir o container
 # não significa que o serviço já está pronto).
-# O \ no fim de cada linha junta tudo em UM comando só para o shell. Sem ele,
-# cada linha viraria um shell separado e o laço for quebraria.
-#   $$(seq 1 60)       -> 1, 2, ... 60: até 60 tentativas, uma por segundo
-#   curl -f            -> falha se o servidor devolver erro HTTP
-#   curl -sS           -> silencioso, mas ainda mostra erros
-#   exit 0             -> achou o Floci no ar: termina com sucesso
-# Se o laço acabar sem sucesso, mostra os últimos logs e sai com erro.
+#   ui_run   -> roda o `docker compose up -d` em silêncio e mostra ✓ ou ✗
+#   ui_wait  -> tenta o curl uma vez por segundo, até 60 vezes
+#   curl -f  -> falha se o servidor devolver erro HTTP
+#   curl -sS -> silencioso, mas ainda mostra erros
+# Se o prazo acabar, o `|| { ...; exit 1; }` mostra os últimos logs e sai com
+# erro.
 up: check-docker .env ## Sobe o Floci e espera ficar saudável
-	$(COMPOSE) up -d
-	@printf "Aguardando o Floci"; \
-	for i in $$(seq 1 60); do \
-	  if curl -fsS $(HEALTH_URL) >/dev/null 2>&1; then echo " ok -> http://localhost:4566"; exit 0; fi; \
-	  printf "."; sleep 1; \
-	done; echo " timeout"; $(COMPOSE) logs --tail=50; exit 1
+	@$(UI) ui_run "Container do Floci iniciado" $(COMPOSE) up -d
+	@$(UI) ui_wait "Floci respondendo em http://localhost:4566" 60 curl -fsS $(HEALTH_URL) || { $(COMPOSE) logs --tail=50; exit 1; }
 
 down: ## Para o Floci (mantém os dados)
 	$(COMPOSE) down
@@ -139,12 +195,6 @@ logs: ## Acompanha os logs
 status: ## Mostra o estado do Floci
 	@$(COMPOSE) ps --format 'table {{.Name}}\t{{.Status}}'
 	@curl -sf $(HEALTH_URL) | grep -o '"running"' | wc -l | xargs echo "Serviços no ar:"
-
-# Usa o floci CLI se ele estiver instalado. Se não, cai no status.
-# O if/else existe para o "senão" valer só quando o CLI NÃO está instalado.
-# Com `a && b || c`, uma falha do próprio floci doctor também cairia no c.
-doctor: ## Diagnóstico (usa o floci CLI se estiver instalado)
-	@if command -v floci >/dev/null; then floci doctor; else echo "floci CLI ausente, usando checagens básicas"; $(MAKE) --no-print-directory status; fi
 
 # Imprime comandos "export" para configurar o terminal. Primeiro, o que vem
 # do .env.example, passando por três filtros do sed:
