@@ -1,6 +1,6 @@
 [project]
 name = "data-lab"
-version = "0.1.2"
+version = "0.2.0"
 description = "Laboratório de engenharia, análise e ciência de dados com uma AWS local (Floci)"
 readme = "README.md"
 authors = [
